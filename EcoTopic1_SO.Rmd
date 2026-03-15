@@ -1,0 +1,272 @@
+---
+title: "EcoTopic 1 Report"
+author: "Sydney Ohr"
+date: "2026-03-01"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## README
+
+This is an analysis of how tree characteristics, like size (in width) and health, is related to socioeconomic traits within U.S Census designated tracts in the Minneapolis-Saint Paul metropolitan area. It is being assumed that a tree's diameter at breast height is a sufficient proxy for tree age.
+
+The tree data was compiled by the Minneapolis-St. Paul Urban Tree Inventory and collected by 35 different Minneapolis-Saint Paul metropolitan area municipalities, three local non-profits, a park system, one county, and two previously conducted research studies (Keller et al.). Data on socioeconomic information is from the CDC's Social Vulnerability Index from 2020. 
+
+## Introduction
+
+Urban trees and forests offer protection from the urban heat island effect and benefit communities through carbon sequestration. Yet these urban forests are disproportionately spread across cities and are more frequent in wealthier areas than areas with higher amounts of people in poverty and people of color (Laundy 2020). Past discriminatory practices like redlining have shaped the socioeconomic and racial makeup in numerous cities across the United States (Jung 2024), which has led to uneven distribution of tree canopy. Higher temperatures have been associated with areas that were historically scored lower under the Home Owners’ Loan Corporation. Areas with better economic resources were found to have healthier trees (Esperon-Rodriguez et al. 2025) and better maintained trees (Uribe 2024). Using prior this research as a basis, this analysis asks "how socioeconomic status predicts age street trees and their health condition in the Twin Cities?" Using tree diameter at breast height (dbh) and tree height has been proven to be a good predictor of estimating tree age (Lukaszkiewicz 2008). However, the data is limited to tree dbh, so this will be a proxy for age.
+
+We have three main hypotheses: <br> 
+**H1**: Communities with lower amounts of individuals in poverty will have older trees because they have historically had more investment in urban green spaces.
+
+**H2**: Communities with lower amounts of individuals in poverty will have healthier trees because they have more money invested to promote tree health.
+
+**H3**: Certain household characteristics that are indicators of low socioeconomic status, such as being uninsured or not having a high school diploma, will be correlated with tree age because the neighborhoods these households are in do not have as much money invested into promoting urban green spaces.
+
+## Code
+
+```{r load libraries, include=FALSE}
+library(dplyr)
+library(sf) # package for working with spatial data
+library(ggplot2)
+library(tmap) # package for mapping spatial data (built off the same principles as ggplot2)
+```
+
+```{r load data, message=FALSE}
+ecotopic1_pointdat <- st_read("EcoTopic1_data/ecotopic1_pointdat.shp") # 470 by 194
+ecotopic1_tracts <- st_read("EcoTopic1_data/ecotopic1_tracts.shp") #343248 by 12
+```
+
+```{r wrangling}
+# Join point data by what tract they are in
+ecotopic_data <- st_join(ecotopic1_pointdat, ecotopic1_tracts, join = st_within)
+
+# Remove NA values
+tree_condition_tract <- ecotopic_data %>%
+  filter(!(conditn %in% c("N/A", NA, "NA"))) %>%
+  filter(!is.na(dbh_in))
+
+# Standardize condition scores
+tree_condition_tract <- tree_condition_tract %>%
+  filter(conditn != "Planted" | !is.na(conditn)) %>%
+  mutate(conditn = case_when(
+    conditn %in% c("Good", "Good / Healthy and Vigorous", "Excellent / Specimen Tree") ~ "Good",
+    conditn %in% c("Fair / Generally Healthy", "Fair") ~ "Fair",
+    conditn %in% c("Poor", "Poor / Declining", "Critical") ~ "Poor",
+    conditn %in% c("Dead/Nearly Dead/Planting Space/Stump", "Dying", "Dead or Dying", "Dead") ~ "Dead"
+  ))
+
+# Convert condition into scores, this can be used to look at numerical analyses
+tree_condition_score <- tree_condition_tract %>%
+  filter(!is.na(conditn)) %>%
+  mutate(conditn = case_when(
+    conditn == "Good" ~ 4,
+    conditn == "Fair" ~ 3,
+    conditn == "Poor" ~ 2,
+    conditn == "Dead" ~ 1))
+
+unique(tree_condition_tract$conditn)
+```
+
+### Addressing H1:
+
+### Plotting Poverty
+
+```{r Plot 1, warning=FALSE, message=FALSE}
+# Create mean poverty score variable
+tree_condition_tract_pov <- tree_condition_tract %>%
+  group_by(TRACTCE) %>%
+  summarize(mean_pov_score = mean(E_POV15),
+         mean_dbh = mean(dbh_in))
+
+fig1 <- tree_condition_tract_pov %>% 
+  ggplot(aes(y = mean_dbh, x = mean_pov_score)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE) +
+   labs(y = "Mean Diameter at Breast Height", 
+       x = "Mean Number of People in Poverty",
+       caption = "The mean number of individuals 150% below the poverty line in each tract with available \n tree data, and the mean diameter at breast height of the trees in the tract.") +
+  theme_classic()
+
+fig1
+```
+
+Visually, this plot shows there is a negative correlation between the average number of people in poverty and the mean diameter at breast height of the trees within census tracts. This plot also appears to be right-skewed.
+
+We can examine this model even closer. Using the standard significance threshold of p < 0.05, we can assume that our p-value of 0.0144 shows our model is statistically significant. The adjusted R-squared value of 0.024 means that the model only represents 2.4 percent of the variation in the data. This means that while the model is still significant, the variation in the dependent variable is not explained well by the independent variable.
+
+```{r poverty model summary}
+# statistical summary
+mod1 <- lm(mean_dbh ~ mean_pov_score, data = tree_condition_tract_pov)
+summary(mod1)
+```
+
+
+### Plotting uninsured
+
+```{r Plot 2, warning=FALSE, message=FALSE}
+# ggplot scatterplot of E_UNINSUR and E_NOHSDP
+
+# Create variable for mean number of people without insurance
+tree_condition_tract_uninsured <- tree_condition_tract %>%
+  group_by(TRACTCE) %>%
+  summarize(mean_uninsur = mean(E_UNINS),
+         mean_dbh = mean(dbh_in))
+
+fig2 <- tree_condition_tract_uninsured %>% 
+  ggplot(aes(y = mean_dbh, x = mean_uninsur)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(y = "Mean Diameter at Breast Height", 
+       x = "Average Number of Uninsured People",
+       caption = "Mean number of uninsured individuals within each tract with available tree \n data, and the mean diamter at breast height of the trees in the tract") +
+  theme_classic()
+
+fig2
+```
+
+Visually, this plot shows there is a negative correlation between the average number of people without a high school diploma and the mean diameter at breast height of the trees within census tracts. This plot also appears to be right-skewed.
+
+We can examine this model even closer. Using the standard significance threshold of p < 0.05, we can assume that our p-value of 0.0832 shows our model is not statistically significant. The adjusted R-squared value of 0.009714 means that the model can only represents less than 1 percent of the variation in the data.
+
+```{r uninsured model summary}
+# statistical summary
+mod2 <- lm(mean_dbh ~ mean_uninsur, data = tree_condition_tract_uninsured)
+summary(mod2)
+```
+
+### Addressing H3:
+
+```{r Plot 3, warning=FALSE, message=FALSE}
+
+# Create variable for mean number of people without high school diploma
+tree_condition_tract_nohsd <- tree_condition_tract %>%
+  group_by(TRACTCE) %>%
+  summarize(mean_nohsd = mean(E_NOHSD),
+         mean_dbh = mean(dbh_in))
+
+
+fig3 <- tree_condition_tract_nohsd %>%
+  ggplot(aes(y = mean_dbh, x = mean_nohsd)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(y = "Mean Diameter at Breast Height", 
+       x = "Average Number of People Without High School Diploma",
+        caption = "Mean number of individuals without a high school diploma within each tract with  \n available tree data, and the mean diamter at breast height of the trees in the tract") +
+  theme_classic()
+
+fig3
+```
+
+Visually, this plot shows there is a negative correlation between the average number of people without a high school diploma and the mean diameter at breast height of the trees within census tracts. This plot also appears to be right-skewed.
+
+We can examine this model even closer. Using the standard significance threshold of p \< 0.05, we can assume that our p-value of 0.0359 shows our model is statistically significant. The adjusted R-squared value of 0.01644 means that the model can only represent 1.644 percent of the variation in ther data. This means that while the model does not explain much of the data, it is still significant.
+
+```{r nohsd model summary}
+mod3 <- lm(mean_dbh ~ mean_nohsd, data = tree_condition_tract_nohsd)
+summary(mod3)
+```
+
+### Addressing H2:
+
+```{r map code}
+
+pal3 <-c("#191970","#00366C", "#005893", "#5E9BD8", "#A7C7E7") # palette for tree score plot
+pal4 <- c("#A7C7E7", "#5E9BD8", "#005893", "#00366C", "#191970") # palette for average number of people in poverty plot
+pal5 <- c("#A7C7E7", "#5E9BD8", "#005893", "#191970")
+pal6 <- c("#191970", "#005893", "#5E9BD8", "#A7C7E7")
+# Percent dead trees
+
+dead_trees_per_tract <- tree_condition_score %>%
+  group_by(TRACTCE) %>%
+  summarize(dead_trees = (sum(conditn < 3)/n()) * 100) # get percent of trees 
+
+
+dead_trees_per_tract <- st_join(ecotopic1_tracts, dead_trees_per_tract) %>%  # join to get usable geometry 
+  filter(!is.na(dead_trees)) # remove NA values
+
+dead_trees_map <- tm_shape(dead_trees_per_tract) +
+  tm_polygons("dead_trees",
+              palette = pal5,
+          title = "Percent Dead Trees") 
+
+# map of tree score
+
+avg_score_sum <- tree_condition_score %>%
+  group_by(TRACTCE) %>%
+  summarize(avg_score = mean(conditn))
+
+
+avg_score_tract <- st_join(ecotopic1_tracts, avg_score_sum)
+
+avg_score_tract <- avg_score_tract %>%
+  filter(!is.na(avg_score))
+
+avg_score_map <- tm_shape(avg_score_tract) +
+  tm_polygons("avg_score",
+              palette = pal6,
+          title = "Average Tree Condition Score") 
+
+# map of poverty level
+
+pct_poverty_tract <- ecotopic1_tracts %>%
+  mutate(pct_poverty = (E_POV15/E_TOTPO) * 100)
+
+avg_poverty_tract <- tree_condition_score %>%
+  group_by(TRACTCE) %>%
+  summarize(avg_score = mean(E_POV15))
+
+poverty_pct <- st_join(pct_poverty_tract, avg_poverty_tract) %>%
+  filter(!is.na(avg_score))
+
+  
+poverty_map <- tm_shape(poverty_pct) +
+  tm_polygons("pct_poverty", 
+          palette = pal4,
+          title = "Percent Individuals in Poverty",
+          col.legend = tm_legend(reverse = TRUE)) 
+
+```
+
+
+```{r}
+tmap_arrange(avg_score_map, poverty_map)
+```
+
+Darker blue color represents lower tree condition scores of trees on the left and higher percent individuals living in poverty on the right. 
+
+
+```{r}
+tmap_arrange(dead_trees_map, poverty_map)
+```
+
+Darker blue color represents higher percent of dead trees on the left and higher percent individuals living in poverty on the right. 
+
+
+## Discussion
+The results of the scatter plots and statistical analyses using tree dbh, poverty, and socioeconomic characteristics varied. My hypothesis that communities with lower amounts of people in poverty will have older and healthier trees is supported by the scatter plot and model depicting the average number of people in poverty in relation to mean tree dbh. 
+
+Whether tree size decreased in relation to the percentage of people not obtaining a high school diploma did not end up being statistically significant, so this alone is not a good predictor of determining tree age. However, it would be interesting to see if it could be combined with other variables such as level of poverty to fit a good model. The negative relationship between tree size and the average number of people being uninsured within a census tract was statistically significant (p=0.0359), although the R-squared value of 0.0164 suggests that it is not a good model.  But this shows that further examination of the interaction between this variable and other socioeconomic variables could prove to be worthwhile. 
+
+Looking at the data spatially, the average condition of trees appears to be lower in tracts where there is a higher percent of people below the poverty level. For example, North Minneapolis has the highest percentage of dead trees compared to the rest of Minneapolis-Saint Paul, with one of the tracts having 15-20% of its trees reported as dead. The city/county should pay extra attention to this area to prevent further deterioration of its trees. 
+
+
+These findings can support future efforts in urban planning. Assuming younger trees will have less canopy coverage, areas where there are higher amounts younger trees would be more prone to the urban heat island effect. These areas could possibly benefit from more man-made structures that could offer shade until tree canopy increases. City organizations can focus on areas with high percentages of dead trees and increase the amount of tree care. Proper tree pruning leads to better tree health, and neighborhoods with lower socioeconomic status often receive inadequate tree pruning (Uribe 2024). No matter where people live, they deserve the same access to proper shade cover and live among beautiful, healthy trees. 
+
+
+## Works Cited
+
+Esperon-Rodriguez, Manuel, Mahmuda Sharmin, Diego Esperon Rodriguez, Christian Messier, Jens-Christian Svenning, Sophie Moore, and Mark G. Tjoelker. “Socio-Economic Factors, Climate, and People’s Behaviours Determine Urban Tree Health.” Urban Forestry & Urban Greening 107 (May 2025): 128801. <https://doi.org/10.1016/j.ufug.2025.128801>.
+
+Jung, Meen Chel, Michael G. Yost, Andrew L. Dannenberg, Karen Dyson, and Marina Alberti. “Legacies of Redlining Lead to Unequal Cooling Effects of Urban Tree Canopy.” Landscape and Urban Planning 246 (June 2024): 105028. <https://doi.org/10.1016/j.landurbplan.2024.105028>.
+
+Keller, Adrienne B., Leslie A. Brandt, Jeannine Cavender‐Bares, Joseph F. Knight, and Sarah E. Hobbie. “Tree Diversity across the Minneapolis‐st. Paul Metropolitan Area in Relation to Climate and Social Vulnerability.” Ecological Applications 34, no. 8 (September 22, 2024). <https://doi.org/10.1002/eap.3034>.
+
+Landry, Félix, Jérôme Dupras, and Christian Messier. “Convergence of Urban Forest and Socio-Economic Indicators of Resilience: A Study of Environmental Inequality in Four Major Cities in Eastern Canada.” Landscape and Urban Planning 202 (October 2020): 103856. <https://doi.org/10.1016/j.landurbplan.2020.103856>.
+
+Lukaszkiewicz, Jan, and Marek Kosmala. “Determining the Age of Streetside Trees with Diameter at Breast Height-Based Multifactorial Model.” Arboriculture & Urban Forestry 34, no. 3 (May 1, 2008): 137–43. <https://doi.org/10.48044/jauf.2008.018>.
+
+Uribe, Sandra V., and Nélida R. Villaseñor. “Inequities in Urban Tree Care Based on Socioeconomic Status.” Urban Forestry & Urban Greening 96 (June 2024): 128363. <https://doi.org/10.1016/j.ufug.2024.128363>.
